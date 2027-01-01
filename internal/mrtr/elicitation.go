@@ -48,7 +48,7 @@ type operation struct {
 	PreviousVersion                string
 	Method, URL, Path, ContentType string
 	Body                           [32]byte
-	preview                        string
+	title, preview                 string
 	confirmed                      bool
 }
 
@@ -129,7 +129,12 @@ func (t *Turn) Elicit(ctx context.Context, params *api.ElicitParams) (*api.Elici
 	}
 	if params.URL == "" && (params.RequestedSchema == nil || len(params.RequestedSchema.Properties) == 0) {
 		if op, ok := ctx.Value(operationKey{}).(*operation); ok {
-			question.Message += "\n" + op.Method + " " + op.Path + op.preview
+			target := op.Method + " " + op.Path
+			summary := target + op.preview
+			if op.title != "" {
+				summary = op.title + op.preview + "\n\n" + target
+			}
+			question.Message = summary + "\n" + question.Message
 		} else if info, ok := ctx.Value(toolKey{}).(*toolInfo); ok {
 			question.Message += info.summary
 		}
