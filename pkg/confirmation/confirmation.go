@@ -56,6 +56,7 @@ func CheckConfirmation(ctx context.Context, elicitor api.Elicitor, message, fall
 	if err != nil {
 		if isElicitationNotSupported(err) {
 			if fallback == "deny" {
+				klogutil.FromContext(ctx).V(1).Info("Confirmation denied because client elicitation is unavailable")
 				return ErrConfirmationDenied
 			}
 			klogutil.LogWarn(klogutil.FromContext(ctx), "Confirmation rules matched but client does not support elicitation, proceeding with fallback \"allow\"", klogutil.Field("message", message))

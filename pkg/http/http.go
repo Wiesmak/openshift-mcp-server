@@ -183,7 +183,7 @@ func Serve(ctx context.Context, mcpServer *mcp.Server, cfgState *config.ConfigSt
 		httpServer.ErrorLog = log.New(&tlsErrorFilterWriter{underlying: os.Stderr, logger: logger}, "", 0)
 	}
 
-	streamableHttpServer := mcpServer.ServeHTTP()
+	streamableHttpServer := mcpServer.StreamableHTTPHandler()
 	mux.Handle(mcpEndpoint, streamableHttpServer)
 	mux.HandleFunc(healthEndpoint, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
