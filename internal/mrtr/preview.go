@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/containers/kubernetes-mcp-server/pkg/api"
 )
 
 type comparisonKey struct{}
@@ -31,6 +33,48 @@ func IsPreviewRead(ctx context.Context) bool {
 
 const hidden = "[redacted]"
 
+// WithKubernetesOperation leads with the resolved target, even on clients
+// which initially show only a few lines. Never use a body-supplied identity.
+func WithKubernetesOperation(req *http.Request, resource *api.HTTPValidationRequest) context.Context {
+	ctx := WithOperation(req, resource.Body)
+	op, ok := ctx.Value(operationKey{}).(*operation)
+	if !ok || resource.GVK == nil || !identifier.MatchString(resource.GVK.Kind) || !identifier.MatchString(resource.ResourceName) {
+		return ctx
+	}
+	target := resource.ResourceName
+	if resource.Namespace != "" {
+		if !identifier.MatchString(resource.Namespace) {
+			return ctx
+		}
+		target = resource.Namespace + "/" + target
+	}
+	var action string
+	switch resource.Verb {
+	case "delete":
+		action = "Delete"
+	case "update":
+		action = "Update"
+		if strings.HasSuffix(resource.Path, "/scale") {
+			action = "Scale"
+		}
+	case "patch":
+		action = "Patch"
+		if strings.HasPrefix(op.ContentType, "application/apply-patch+") {
+			action = "Apply"
+			if old, known := ctx.Value(comparisonKey{}).(map[string]any); known {
+				action = "Update"
+				if old == nil {
+					action = "Create"
+				}
+			}
+		}
+	default:
+		return ctx
+	}
+	op.title = action + " " + resource.GVK.Kind + " " + target
+	return ctx
+}
+
 // Only display known, typed fields from built-in Kubernetes endpoints.
 // In particular, never infer safety from a user-supplied kind, print unknown
 // strings, or fall back to dumping a body when decoding fails.
@@ -46,8 +90,6 @@ func preview(req *http.Request, body []byte) string {
 		}
 		if json.Unmarshal(body, &opts) == nil && opts.Grace != nil {
 			line(fmt.Sprintf("Delete with %d seconds grace", *opts.Grace))
-		} else {
-			line("Delete resource using API deletion options")
 		}
 		if q := req.URL.Query(); q.Has("labelSelector") || q.Has("fieldSelector") {
 			line("Selection filters " + hidden)
@@ -55,23 +97,24 @@ func preview(req *http.Request, body []byte) string {
 		return out.String()
 	}
 	old, known := req.Context().Value(comparisonKey{}).(map[string]any)
-	if strings.HasPrefix(req.Header.Get("Content-Type"), "application/apply-patch+") {
-		switch {
-		case known && old == nil:
-			line("Server-side apply · new resource")
-		case known:
-			line("Server-side apply · existing resource")
-		default:
-			line("Server-side apply · create or update")
+	apply := strings.HasPrefix(req.Header.Get("Content-Type"), "application/apply-patch+")
+	finish := func() string {
+		if apply {
+			mode := "Server-side apply"
+			if req.URL.Query().Get("force") == "true" {
+				mode += " · force ownership on conflict"
+			}
+			line(mode)
+			if !known || old != nil {
+				line("Apply may remove omitted fields.")
+			}
 		}
-		if req.URL.Query().Get("force") == "true" {
-			line("Force field ownership on conflict")
-		}
+		return out.String()
 	}
 	var obj map[string]any
 	if len(body) > 1<<20 || json.Unmarshal(body, &obj) != nil || obj == nil {
 		line("Request body " + hidden)
-		return out.String()
+		return finish()
 	}
 	path := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
 	// Match canonical namespaced API paths only. Unknown API groups,
@@ -83,7 +126,7 @@ func preview(req *http.Request, body []byte) string {
 	switch {
 	case core && path[4] == "secrets":
 		line("Secret contents and metadata " + hidden)
-		return out.String()
+		return finish()
 	case core && path[4] == "configmaps":
 		for _, section := range []string{"data", "binaryData"} {
 			fields, _ := obj[section].(map[string]any)
@@ -124,7 +167,6 @@ func preview(req *http.Request, body []byte) string {
 				line("Submitted " + section + " keys unchanged")
 			}
 		}
-		line("Only submitted keys compared. Apply may remove omitted fields.")
 	case apps && (len(path) == 7 || len(path) == 8 && path[7] == "scale") && (path[5] == "deployments" || path[5] == "statefulsets" || path[5] == "replicasets"):
 		if replicas, ok := replicaCount(spec["replicas"]); ok {
 			change := fmt.Sprintf("Set spec.replicas to %d", replicas)
@@ -140,18 +182,20 @@ func preview(req *http.Request, body []byte) string {
 		describeContainers(line, spec)
 	default:
 		if len(spec) > 0 {
-			line(fmt.Sprintf("Requested %d spec fields", len(spec)))
+			line(fmt.Sprintf("Submitted spec fields (%d) %s", len(spec), hidden))
 		}
 	}
 	if md, ok := obj["metadata"].(map[string]any); ok {
 		for _, name := range []string{"labels", "annotations"} {
 			if fields, ok := md[name].(map[string]any); ok && len(fields) > 0 {
-				line(fmt.Sprintf("%d %s %s", len(fields), name, hidden))
+				line(fmt.Sprintf("Submitted %s (%d) %s", name, len(fields), hidden))
 			}
 		}
 	}
-	line("Other values " + hidden)
-	return out.String()
+	if out.Len() == 0 {
+		line("Requested values " + hidden)
+	}
+	return finish()
 }
 
 // A closed vocabulary is safer than trying to recognize arbitrary secrets
@@ -178,7 +222,7 @@ func configValue(key string, old, next any) string {
 
 func describeContainers(line func(string), spec map[string]any) {
 	if containers, ok := spec["containers"].([]any); ok {
-		line(fmt.Sprintf("Submitted %d container definitions", len(containers)))
+		line(fmt.Sprintf("Submitted containers (%d)", len(containers)))
 		for i, item := range containers {
 			if i >= 4 {
 				line("Additional containers omitted")

@@ -22,7 +22,7 @@ func (s *RoundTripSuite) TestPreview() {
 		{"secret", "/api/v1/namespaces/ns/secrets/demo", `{"kind":"Deployment","data":{"never-print-me":"secret"},"stringData":{"key":"never-print-me"},"spec":{"replicas":984321}}`, "Secret contents"},
 		{"known enum", "/api/v1/namespaces/ns/configmaps/demo", `{"data":{"LOG_LEVEL":"debug","logLevel":"never-print-me","api_key":"never-print-me"}}`, "data.LOG_LEVEL debug"},
 		{"credential in log config", "/api/v1/namespaces/ns/configmaps/demo", `{"data":{"log_level":"debug never-print-me"}}`, "data.log_level [redacted]"},
-		{"custom resource", "/apis/custom/v1/namespaces/ns/deployments/demo", `{"kind":"Deployment","spec":{"replicas":984321,"credentials":"never-print-me"}}`, "2 spec fields"},
+		{"custom resource", "/apis/custom/v1/namespaces/ns/deployments/demo", `{"kind":"Deployment","spec":{"replicas":984321,"credentials":"never-print-me"}}`, "spec fields (2)"},
 		{"workload", "/apis/apps/v1/namespaces/ns/deployments/demo", `{"spec":{"replicas":5,"template":{"spec":{"containers":[{"image":"never-print-me","env":[{"name":"PASSWORD","value":"never-print-me"}]}]}}}}`, "spec.replicas  2 → 5"},
 		{"malformed replica", "/apis/apps/v1/namespaces/ns/statefulsets/demo", `{"spec":{"replicas":"never-print-me"}}`, "[redacted]"},
 		{"malformed data", "/api/v1/namespaces/ns/configmaps/demo", `{"data":{"message":{"nested":"never-print-me"}}}`, "[redacted]"},

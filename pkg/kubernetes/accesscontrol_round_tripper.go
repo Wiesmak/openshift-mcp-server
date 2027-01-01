@@ -147,7 +147,7 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 	}
 
 	logger := klogutil.FromContext(req.Context())
-	validationCtx := mrtr.WithOperation(req, validationReq.Body)
+	validationCtx := mrtr.WithKubernetesOperation(req, validationReq)
 	for _, v := range rt.validators {
 		if validationErr := v.Validate(validationCtx, validationReq); validationErr != nil {
 			if ve, ok := validationErr.(*api.ValidationError); ok {
