@@ -16,6 +16,7 @@ import (
 	"golang.org/x/time/rate"
 	"k8s.io/utils/ptr"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/config"
 	"github.com/containers/kubernetes-mcp-server/pkg/klogutil"
@@ -158,6 +159,12 @@ func NewServer(ctx context.Context, configuration Configuration, targetProvider 
 	s.metrics = metricsInstance
 
 	s.server.AddReceivingMiddleware(sessionInjectionMiddleware)
+	s.server.AddReceivingMiddleware(mrtr.Middleware(s.configuration.Load, func() string {
+		if s.p == nil {
+			return ""
+		}
+		return s.p.GetDefaultTarget()
+	}))
 	s.server.AddReceivingMiddleware(traceContextPropagationMiddleware)
 	s.rateLimitDone = make(chan struct{})
 	s.server.AddReceivingMiddleware(
@@ -493,6 +500,29 @@ func (s *Server) ServeSse() *mcp.SSEHandler {
 	return mcp.NewSSEHandler(func(request *http.Request) *mcp.Server {
 		return s.server
 	}, &mcp.SSEOptions{})
+}
+
+// StreamableHTTPHandler serves both protocol generations on /mcp. The SDK
+// requires stateless transport for SEP-2575, even for server/discover. Keep
+// legacy sessions and their notification streams on the configured handler.
+func (s *Server) StreamableHTTPHandler() http.Handler {
+	legacy := s.ServeHTTP()
+	modern := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return s.server
+	}, &mcp.StreamableHTTPOptions{
+		Stateless:                    true,
+		JSONResponse:                 true,
+		PropagateRequestCancellation: true,
+		// 0.4 has no opt-out. Enforce the SDK's DNS rebinding protection.
+		DisableLocalhostProtection: false,
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("MCP-Protocol-Version") >= "2026-07-28" {
+			modern.ServeHTTP(w, r)
+			return
+		}
+		legacy.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) ServeHTTP() *mcp.StreamableHTTPHandler {

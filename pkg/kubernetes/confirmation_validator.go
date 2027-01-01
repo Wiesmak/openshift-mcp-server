@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/confirmation"
 	"github.com/containers/kubernetes-mcp-server/pkg/mcplog"
@@ -47,6 +48,9 @@ func (v *ConfirmationValidator) Validate(ctx context.Context, req *api.HTTPValid
 type contextElicitor struct{}
 
 func (e *contextElicitor) Elicit(ctx context.Context, params *api.ElicitParams) (*api.ElicitResult, error) {
+	if turn := mrtr.FromContext(ctx); turn != nil {
+		return turn.Elicit(ctx, params)
+	}
 	session, ok := ctx.Value(mcplog.MCPSessionContextKey).(*mcp.ServerSession)
 	if !ok || session == nil {
 		return nil, fmt.Errorf("no MCP session found in context")

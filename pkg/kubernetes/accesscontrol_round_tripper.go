@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/discovery"
 	authv1client "k8s.io/client-go/kubernetes/typed/authorization/v1"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/klogutil"
 )
@@ -143,8 +144,9 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 	}
 
 	logger := klogutil.FromContext(req.Context())
+	validationCtx := mrtr.WithOperation(req, validationReq.Body)
 	for _, v := range rt.validators {
-		if validationErr := v.Validate(req.Context(), validationReq); validationErr != nil {
+		if validationErr := v.Validate(validationCtx, validationReq); validationErr != nil {
 			if ve, ok := validationErr.(*api.ValidationError); ok {
 				klogutil.LogInfo(logger.V(4), "Validation failed", klogutil.Field("validator_name", v.Name()), klogutil.Err(ve))
 			}
@@ -152,6 +154,9 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 		}
 	}
 
+	if err := mrtr.BeforeWrite(req); err != nil {
+		return nil, err
+	}
 	return rt.delegate.RoundTrip(req)
 }
 

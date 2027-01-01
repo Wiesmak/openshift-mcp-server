@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/mcplog"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +16,9 @@ type sessionElicitor struct{}
 var _ api.Elicitor = &sessionElicitor{}
 
 func (s *sessionElicitor) Elicit(ctx context.Context, params *api.ElicitParams) (*api.ElicitResult, error) {
+	if turn := mrtr.FromContext(ctx); turn != nil {
+		return turn.Elicit(ctx, params)
+	}
 	session, ok := ctx.Value(mcplog.MCPSessionContextKey).(*mcp.ServerSession)
 	if !ok || session == nil {
 		return nil, fmt.Errorf("no MCP session found in context")

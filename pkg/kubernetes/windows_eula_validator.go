@@ -3,6 +3,7 @@ package kubernetes
 import (
 	"context"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/mcplog"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -97,6 +98,9 @@ func promptForEULA(ctx context.Context) error {
 
 // getElicitorFromContext retrieves an elicitor from the request context.
 func getElicitorFromContext(ctx context.Context) (elicitor, error) {
+	if turn := mrtr.FromContext(ctx); turn != nil {
+		return roundTripElicitor{turn}, nil
+	}
 	sessionValue := ctx.Value(mcplog.MCPSessionContextKey)
 	if sessionValue == nil {
 		return nil, &api.ValidationError{
@@ -114,6 +118,16 @@ func getElicitorFromContext(ctx context.Context) (elicitor, error) {
 	}
 
 	return session, nil
+}
+
+type roundTripElicitor struct{ turn *mrtr.Turn }
+
+func (e roundTripElicitor) Elicit(ctx context.Context, params *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+	answer, err := e.turn.Elicit(ctx, &api.ElicitParams{Message: params.Message})
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.ElicitResult{Action: answer.Action, Content: answer.Content}, nil
 }
 
 // isWindowsEFIInstallerPipeline checks if the PipelineRun references the windows-efi-installer pipeline.

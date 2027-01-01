@@ -149,7 +149,7 @@ func Serve(ctx context.Context, mcpServer *mcp.Server, cfgState *config.StaticCo
 	}
 
 	sseServer := mcpServer.ServeSse()
-	streamableHttpServer := mcpServer.ServeHTTP()
+	streamableHttpServer := mcpServer.StreamableHTTPHandler()
 	mux.Handle(sseEndpoint, sseServer)
 	mux.Handle(sseMessageEndpoint, sseServer)
 	mux.Handle(mcpEndpoint, streamableHttpServer)

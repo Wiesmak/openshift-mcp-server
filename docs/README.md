@@ -18,6 +18,8 @@ Choose the guide that matches your needs:
 
 ## Configuration
 
+- **[Multi-round-trip elicitation](mrtr.md)** - Client capabilities, OpenAI forms and confirmation retries
+
 - **[Configuration Reference](configuration.md)** - Complete reference for TOML configuration files, including all options, drop-in configuration, and dynamic reload
 
 ## Toolset Guides
