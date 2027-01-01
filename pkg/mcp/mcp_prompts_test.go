@@ -121,7 +121,7 @@ func (s *McpPromptsSuite) TestGetPromptMissingRequiredArgument() {
 	s.Run("missing required argument returns error", func() {
 		s.Error(err, "expected error for missing required argument")
 		s.Nil(result)
-		s.Contains(err.Error(), "required argument 'required_arg' is missing")
+		s.Contains(err.Error(), "missing required argument \"required_arg\"")
 	})
 }
 
