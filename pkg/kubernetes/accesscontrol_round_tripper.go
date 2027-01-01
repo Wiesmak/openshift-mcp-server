@@ -170,6 +170,9 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 	gvr, ok := parseURLToGVR(kubernetesPath)
 	// Not an API resource request, just pass through
 	if !ok {
+		if mrtr.RequiresConfirmation(req.Context()) && req.Method != http.MethodGet && req.Method != http.MethodHead {
+			return nil, fmt.Errorf("cannot confirm a write outside the Kubernetes API")
+		}
 		return rt.delegate.RoundTrip(req)
 	}
 
@@ -185,7 +188,7 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 	}
 
 	// Skip validators for SelfSubjectAccessReview to avoid recursion from RBAC validator
-	if gvr.Group == "authorization.k8s.io" && gvr.Resource == "selfsubjectaccessreviews" {
+	if gvr.Group == "authorization.k8s.io" && gvr.Resource == "selfsubjectaccessreviews" && req.Method == http.MethodPost {
 		return rt.delegate.RoundTrip(req)
 	}
 
@@ -202,7 +205,7 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 		Path:         kubernetesPath,
 	}
 
-	if req.Body != nil && (req.Method == "POST" || req.Method == "PUT" || req.Method == "PATCH") {
+	if req.Body != nil && (req.Method == "POST" || req.Method == "PUT" || req.Method == "PATCH" || req.Method == "DELETE") {
 		body, readErr := io.ReadAll(req.Body)
 		_ = req.Body.Close()
 		if readErr != nil {
@@ -223,7 +226,7 @@ func (rt *AccessControlRoundTripper) RoundTrip(req *http.Request) (*http.Respons
 		}
 	}
 
-	if err := mrtr.BeforeWrite(req); err != nil {
+	if err := mrtr.BeforeWrite(req.WithContext(validationCtx)); err != nil {
 		return nil, err
 	}
 	return rt.delegate.RoundTrip(req)

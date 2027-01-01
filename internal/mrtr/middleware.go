@@ -40,11 +40,12 @@ type request interface {
 // Keep opaque, single-use state on the server. Never trust a client-supplied
 // transcript or expose arguments, credentials or form answers in requestState.
 type pending struct {
-	binding   [32]byte
-	config    any // pointer identity invalidates pending requests on reload
-	expires   time.Time
-	answers   []answer
-	challenge [32]byte
+	generatedName string
+	binding       [32]byte
+	config        any // pointer identity invalidates pending requests on reload
+	expires       time.Time
+	answers       []answer
+	challenge     [32]byte
 }
 
 type store struct {

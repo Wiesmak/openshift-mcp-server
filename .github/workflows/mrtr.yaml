@@ -3,8 +3,8 @@ name: MRTR verification and image
 on:
   push:
     branches:
-      - feature/mrtr-elicitation
-      - backport/0.4-mrtr
+      - feature/mrtr-change-previews
+      - backport/0.4-mrtr-change-previews
 
 permissions:
   contents: read
@@ -35,12 +35,12 @@ jobs:
           go test -count=1 ./pkg/confirmation
           go test -count=1 -run 'TestMRTR|TestConfirmation|TestWindowsEULA|TestMcpTransport|TestMustGather' ./pkg/mcp ./pkg/kubernetes ./pkg/http
       - name: Build Linux server
-        if: github.ref == 'refs/heads/backport/0.4-mrtr'
+        if: github.ref == 'refs/heads/backport/0.4-mrtr-change-previews'
         run: |
           make build-multiarch TARGETOS=linux TARGETARCH=amd64 BINARY_NAME=openshift-mcp-server \
-            GIT_VERSION="0.4.0-mrtr.1+${GITHUB_SHA:0:12}" WEBSITE_URL="https://github.com/$GITHUB_REPOSITORY"
+            GIT_VERSION="0.4.0-mrtr.2+${GITHUB_SHA:0:12}" WEBSITE_URL="https://github.com/$GITHUB_REPOSITORY"
       - name: Transfer the verified build
-        if: github.ref == 'refs/heads/backport/0.4-mrtr'
+        if: github.ref == 'refs/heads/backport/0.4-mrtr-change-previews'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: openshift-mcp-server-linux-amd64
@@ -50,7 +50,7 @@ jobs:
 
   publish:
     needs: verify
-    if: github.repository == 'Wiesmak/openshift-mcp-server' && github.ref == 'refs/heads/backport/0.4-mrtr'
+    if: github.repository == 'Wiesmak/openshift-mcp-server' && github.ref == 'refs/heads/backport/0.4-mrtr-change-previews'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -78,7 +78,7 @@ jobs:
             --push --metadata-file "$RUNNER_TEMP/image.json" --tag "$IMAGE:$tag" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=0.4.0-mrtr.1+${GITHUB_SHA:0:12}" \
+            --label "org.opencontainers.image.version=0.4.0-mrtr.2+${GITHUB_SHA:0:12}" \
             --label "org.opencontainers.image.description=Community fork with MRTR based on Red Hat 0.4-1790384921" \
             -f - . <<'DOCKERFILE'
           FROM registry.access.redhat.com/ubi9/ubi-minimal:latest

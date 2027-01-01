@@ -45,8 +45,11 @@ func FromContext(ctx context.Context) *Turn {
 }
 
 type operation struct {
-	Method, URL, Path string
-	Body              [32]byte
+	PreviousVersion                string
+	Method, URL, Path, ContentType string
+	Body                           [32]byte
+	preview                        string
+	confirmed                      bool
 }
 
 // WithOperation scopes an approval to the actual API endpoint and payload,
@@ -56,8 +59,13 @@ func WithOperation(req *http.Request, body []byte) context.Context {
 	if FromContext(ctx) == nil {
 		return ctx
 	}
-	return context.WithValue(ctx, operationKey{}, operation{
-		Method: req.Method, URL: req.URL.String(), Path: req.URL.EscapedPath(), Body: sha256.Sum256(body),
+	existing, _ := ctx.Value(comparisonKey{}).(map[string]any)
+	metadata, _ := existing["metadata"].(map[string]any)
+	version, _ := metadata["resourceVersion"].(string)
+	return context.WithValue(ctx, operationKey{}, &operation{
+		PreviousVersion: version,
+		Method:          req.Method, URL: req.URL.String(), Path: req.URL.EscapedPath(), Body: sha256.Sum256(body),
+		ContentType: req.Header.Get("Content-Type"), preview: preview(req, body),
 	})
 }
 
@@ -73,8 +81,29 @@ func BeforeWrite(req *http.Request) error {
 	if t.question != nil {
 		return errPending
 	}
-	if t.failed != nil || t.denied || t.index != len(t.answers) {
+	batch, _ := req.Context().Value(stepKey{}).(*step)
+	if t.failed != nil || t.denied || (batch == nil && t.index != len(t.answers)) {
 		return errInvalid
+	}
+	op, _ := req.Context().Value(operationKey{}).(*operation)
+	if RequiresConfirmation(req.Context()) {
+		if op == nil || !op.confirmed || op.Method != req.Method || op.URL != req.URL.String() || (t.wrote && batch == nil) {
+			return errInvalid
+		}
+		op.confirmed = false
+	}
+	if batch != nil {
+		if op == nil {
+			return errInvalid
+		}
+		if batch.preflight {
+			batch.validated, batch.answers = op, t.index
+			return errPlanned
+		}
+		if batch.validated == nil || *batch.validated != *op || batch.answers != t.index {
+			return errInvalid
+		}
+		batch.validated = nil
 	}
 	t.wrote = true
 	return nil
@@ -98,9 +127,12 @@ func (t *Turn) Elicit(ctx context.Context, params *api.ElicitParams) (*api.Elici
 	if err != nil {
 		return nil, err
 	}
-	if op, ok := ctx.Value(operationKey{}).(operation); ok && button {
-		// Include the target but omit query parameters and payloads.
-		question.Message += "\n" + op.Method + " " + op.Path
+	if params.URL == "" && (params.RequestedSchema == nil || len(params.RequestedSchema.Properties) == 0) {
+		if op, ok := ctx.Value(operationKey{}).(*operation); ok {
+			question.Message += "\n" + op.Method + " " + op.Path + op.preview
+		} else if info, ok := ctx.Value(toolKey{}).(*toolInfo); ok {
+			question.Message += info.summary
+		}
 	}
 	data, err := json.Marshal([]any{ctx.Value(operationKey{}), question})
 	if err != nil {

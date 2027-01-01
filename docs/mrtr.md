@@ -23,17 +23,57 @@ For each `input_required` response, present the message and form to the
 user. Repeat the original call with the returned `requestState` and
 `inputResponses` keyed by the supplied input ID. OpenAI approval buttons
 require an explicit `decision` of `approve` with the accept action.
-Decline and cancel never grant permission. A tool-level rule and a matching
-Kubernetes rule can require separate user decisions. Do not retry a completed
-write. Unsupported clients retain the configured `confirmation_fallback`.
+Decline and cancel never grant permission. Do not retry a completed write.
+Unsupported clients retain the configured `confirmation_fallback`.
 Set it to `"deny"` when approval is mandatory.
+
+## One decision per protected write
+
+For MRTR forms, keep both tool and Kubernetes rules enabled. For
+`resources_create_or_update`, `resources_delete`, `resources_scale` with
+a requested scale, `pods_run` and `pods_delete`, the server evaluates
+the tool policy first and carries any matching messages to the Kubernetes
+write validator. The form combines the applicable rules for that request.
+Either layer alone still requires approval. Discovery and preparatory reads
+can run first and remain subject to their own access and confirmation rules.
+Legacy sessions keep the original checks. Exec, Helm and external service
+tools keep their entry check. Separate reads, write targets and license
+acceptance can each require a decision.
+
+For a batch of direct writes, the server runs validation locally up to the
+point of dispatch for each request before sending any writes. After all
+decisions, it rechecks the ordered requests and approvals during execution.
+An API failure can still leave partial changes. Split batches that exceed
+the round limit or depend on an earlier object becoming available.
+
+## What is shown
+
+The form identifies the tool, HTTP method and resource path. The preview
+summarizes submitted fields. Admission changes, defaulting and removal of
+omitted fields during server-side apply are outside this comparison.
+For tool-protected applies to core ConfigMaps and apps/v1 Deployments,
+StatefulSets and ReplicaSets, the server attempts a GET as the same caller.
+If the read needs its own confirmation or is unavailable, the form shows
+only the requested settings. A changed comparison resource version invalidates
+the answer. Scale updates reuse the required scale read.
+
+* ConfigMap previews identify added or changed keys. Only recognized log
+  levels for `LOG_LEVEL`, `log_level`, `logLevel` and `log-level` are visible.
+  Other values and binary data are redacted. Keep secrets out of identifiers,
+  key names and configured policy messages.
+* Workload previews can show replica counts, container field names and the
+  privileged flag. Secret bodies, commands, environment values, query strings,
+  unknown fields and undecodable bodies are never printed as raw data.
+* Redaction applies to the confirmation form. It does not sanitize tool
+  arguments, normal tool results or independent diagnostics.
 
 ## Operational limits
 
 * Each opaque continuation is single-use, expires five minutes after the
   first prompt and is bound to the caller credentials, method, arguments,
   default target, client, configuration and ordered questions. Kubernetes
-  validation also binds the method, URL and request payload passed to validators.
+  validation also binds the method, URL, content type and request payload,
+  including redacted fields and deletion options.
 * The server keeps up to 1024 pending continuations in memory. Route all
   rounds to the same process. Restarts, a configuration reload or a change
   in credentials can require starting over. Keep verbose protocol logs
