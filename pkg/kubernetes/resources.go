@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/version"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -117,6 +118,9 @@ func (c *Core) ResourcesScale(
 	}
 
 	if shouldScale {
+		if mrtr.FromContext(ctx) != nil {
+			ctx = mrtr.WithExisting(ctx, scale.DeepCopy().Object)
+		}
 		if err := unstructured.SetNestedField(scale.Object, desiredScale, "spec", "replicas"); err != nil {
 			return scale, fmt.Errorf("failed to set .spec.replicas on scale object %v: %w", scale, err)
 		}
@@ -178,11 +182,12 @@ func (c *Core) resourcesListAsTable(ctx context.Context, gvk *schema.GroupVersio
 }
 
 func (c *Core) resourcesCreateOrUpdate(ctx context.Context, resources []*unstructured.Unstructured) ([]*unstructured.Unstructured, error) {
-	for i, obj := range resources {
+	err := mrtr.RunWrites(ctx, len(resources), func(ctx context.Context, i int) error {
+		obj := resources[i]
 		gvk := obj.GroupVersionKind()
 		gvr, rErr := c.resourceFor(&gvk)
 		if rErr != nil {
-			return nil, rErr
+			return rErr
 		}
 
 		namespace := obj.GetNamespace()
@@ -190,17 +195,24 @@ func (c *Core) resourcesCreateOrUpdate(ctx context.Context, resources []*unstruc
 		if namespaced, nsErr := c.isNamespaced(&gvk); nsErr == nil && namespaced {
 			namespace = c.NamespaceOrDefault(namespace)
 		}
-		resources[i], rErr = c.DynamicClient().Resource(*gvr).Namespace(namespace).Apply(ctx, obj.GetName(), obj, metav1.ApplyOptions{
+		client := c.DynamicClient().Resource(*gvr).Namespace(namespace)
+		applyCtx := comparisonContext(ctx, client, *gvr, obj.GetName())
+		applied, rErr := client.Apply(applyCtx, obj.GetName(), obj, metav1.ApplyOptions{
 			FieldManager: version.BinaryName,
 			Force:        true,
 		})
 		if rErr != nil {
-			return nil, rErr
+			return rErr
 		}
+		resources[i] = applied
 		// Clear the cache to ensure the next operation is performed on the latest exposed APIs (will change after the CRD creation)
 		if gvk.Kind == "CustomResourceDefinition" {
 			c.RESTMapper().Reset()
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return resources, nil
 }

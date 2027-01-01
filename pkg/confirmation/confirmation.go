@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/jsonschema-go/jsonschema"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/klogutil"
 )
@@ -25,6 +26,9 @@ func CheckToolRules(ctx context.Context, provider api.ConfirmationRulesProvider,
 		return nil
 	}
 	message, fallback := MergeMatchedRules(matched, provider.GetConfirmationFallback())
+	if mrtr.DeferTool(ctx, message) {
+		return nil
+	}
 	return CheckConfirmation(ctx, elicitor, message, fallback)
 }
 
@@ -34,6 +38,23 @@ func CheckKubeRules(ctx context.Context, provider api.ConfirmationRulesProvider,
 	verb, kind, group, version, name, namespace string) error {
 
 	matched := MatchKubeLevelRules(provider.GetConfirmationRules(), verb, kind, group, version, name, namespace)
+	if len(matched) > 0 && mrtr.IsPreviewRead(ctx) {
+		return ErrConfirmationDenied
+	}
+	if tool, ok := mrtr.DeferredTool(ctx); ok {
+		// A deferred gate always requires an explicit decision, including
+		// when there is no separate Kubernetes rule for this write.
+		message := tool
+		if len(matched) > 0 {
+			kube, _ := MergeMatchedRules(matched, provider.GetConfirmationFallback())
+			message += "\n" + kube
+		}
+		if err := CheckConfirmation(ctx, elicitor, message, "deny"); err != nil {
+			return err
+		}
+		mrtr.MarkConfirmed(ctx)
+		return nil
+	}
 	if len(matched) == 0 {
 		return nil
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/confirmation"
 	"github.com/containers/kubernetes-mcp-server/pkg/mcplog"
@@ -67,6 +68,9 @@ func ServerToolToGoSdkTool(s *Server, tool api.ServerTool) (*mcp.Tool, mcp.ToolH
 		// Snapshot the live configuration once so a concurrent reload
 		// can't split BaseConfig and ListOutput across two configs.
 		cfg := s.configuration.Load()
+		if len(cfg.GetConfirmationRules()) > 0 {
+			ctx = mrtr.WithTool(ctx, tool.Tool.Name, toolCallRequest.GetArguments())
+		}
 		// Check confirmation rules before executing the tool
 		if confirmErr := confirmation.CheckToolRules(
 			ctx, cfg, &sessionElicitor{},

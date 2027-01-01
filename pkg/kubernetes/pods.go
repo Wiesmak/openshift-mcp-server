@@ -20,6 +20,7 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/utils/ptr"
 
+	"github.com/containers/kubernetes-mcp-server/internal/mrtr"
 	"github.com/containers/kubernetes-mcp-server/pkg/api"
 	"github.com/containers/kubernetes-mcp-server/pkg/version"
 )
@@ -81,6 +82,7 @@ func (c *Core) PodsDelete(ctx context.Context, namespace, name string) (string, 
 	}
 
 	isManaged := pod.GetLabels()[AppKubernetesManagedBy] == version.BinaryName
+	var deletes []func(context.Context) error
 	managedLabelSelector := labelutil.Set{
 		AppKubernetesManagedBy: version.BinaryName,
 		AppKubernetesName:      pod.GetLabels()[AppKubernetesName],
@@ -93,7 +95,9 @@ func (c *Core) PodsDelete(ctx context.Context, namespace, name string) (string, 
 			LabelSelector: managedLabelSelector.String(),
 		}); sl != nil {
 			for _, svc := range sl.Items {
-				_ = services.Delete(ctx, svc.Name, metav1.DeleteOptions{})
+				deletes = append(deletes, func(ctx context.Context) error {
+					return services.Delete(ctx, svc.Name, metav1.DeleteOptions{})
+				})
 			}
 		}
 	}
@@ -107,13 +111,25 @@ func (c *Core) PodsDelete(ctx context.Context, namespace, name string) (string, 
 			LabelSelector: managedLabelSelector.String(),
 		}); rl != nil {
 			for _, route := range rl.Items {
-				_ = routeResources.Delete(ctx, route.GetName(), metav1.DeleteOptions{})
+				deletes = append(deletes, func(ctx context.Context) error {
+					return routeResources.Delete(ctx, route.GetName(), metav1.DeleteOptions{})
+				})
 			}
 		}
 
 	}
-	return "Pod deleted successfully",
-		c.ResourcesDelete(ctx, &schema.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"}, namespace, name, nil)
+	deletes = append(deletes, func(ctx context.Context) error {
+		return c.ResourcesDelete(ctx, &schema.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"}, namespace, name, nil)
+	})
+	err = mrtr.RunWrites(ctx, len(deletes), func(ctx context.Context, i int) error {
+		err := deletes[i](ctx)
+		if i < len(deletes)-1 && mrtr.FromContext(ctx) == nil {
+			// Legacy service and route cleanup is best effort.
+			return nil
+		}
+		return err
+	})
+	return "Pod deleted successfully", err
 }
 
 func (c *Core) PodsLog(ctx context.Context, namespace, name, container string, previous bool, tail int64) (string, error) {
@@ -155,7 +171,7 @@ func (c *Core) PodsLog(ctx context.Context, namespace, name, container string, p
 
 func (c *Core) PodsRun(ctx context.Context, namespace, name, image string, port int32) ([]*unstructured.Unstructured, error) {
 	if name == "" {
-		name = version.BinaryName + "-run-" + rand.String(5)
+		name = mrtr.StableName(ctx, version.BinaryName+"-run-"+rand.String(5))
 	}
 	labels := map[string]string{
 		AppKubernetesName:      name,
